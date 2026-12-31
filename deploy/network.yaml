@@ -1,0 +1,96 @@
+# Requires Cilium enforcing both NetworkPolicy and CiliumNetworkPolicy,
+# with L7 proxy, DNS proxy and TLS SNI support. Apply before workloads.
+# Replace the exact database hostname here, in worker.yaml and in vault-material/mysql.dsn.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  namespace: curlydots-vault
+  name: vault
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: vault
+      io.cilium.k8s.policy.serviceaccount: vault
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: curlydots-ai-worker
+            k8s:app.kubernetes.io/name: ai-worker
+            io.cilium.k8s.policy.serviceaccount: ai-worker
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: replace-with-cluster.db.ondigitalocean.com
+              - matchName: api.openai.com
+              - matchName: api.anthropic.com
+              - matchName: generativelanguage.googleapis.com
+    - toFQDNs:
+        - matchName: replace-with-cluster.db.ondigitalocean.com
+      toPorts:
+        - ports: [{port: "25060", protocol: TCP}]
+    - toFQDNs:
+        - matchName: api.openai.com
+        - matchName: api.anthropic.com
+        - matchName: generativelanguage.googleapis.com
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+          serverNames: [api.openai.com, api.anthropic.com, generativelanguage.googleapis.com]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  namespace: curlydots-ai-worker
+  name: ai-worker
+spec:
+  endpointSelector:
+    matchLabels:
+      k8s:app.kubernetes.io/name: ai-worker
+      io.cilium.k8s.policy.serviceaccount: ai-worker
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports: [{port: "53", protocol: ANY}]
+          rules:
+            dns:
+              - matchName: replace-with-cluster.db.ondigitalocean.com
+              - matchName: redis.curlydots.svc.cluster.local
+              - matchName: vault.curlydots-vault.svc.cluster.local
+              - matchName: api.openai.com
+              - matchName: api.anthropic.com
+              - matchName: generativelanguage.googleapis.com
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: curlydots-vault
+            k8s:app.kubernetes.io/name: vault
+            io.cilium.k8s.policy.serviceaccount: vault
+      toPorts:
+        - ports: [{port: "8443", protocol: TCP}]
+    - toFQDNs:
+        - matchName: replace-with-cluster.db.ondigitalocean.com
+      toPorts:
+        - ports: [{port: "25060", protocol: TCP}]
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: curlydots
+            k8s:app.kubernetes.io/name: redis
+      toPorts:
+        - ports: [{port: "6379", protocol: TCP}]
+    # Translation jobs also use this queue for platform-owned credentials.
+    - toFQDNs:
+        - matchName: api.openai.com
+        - matchName: api.anthropic.com
+        - matchName: generativelanguage.googleapis.com
+      toPorts:
+        - ports: [{port: "443", protocol: TCP}]
+          serverNames: [api.openai.com, api.anthropic.com, generativelanguage.googleapis.com]

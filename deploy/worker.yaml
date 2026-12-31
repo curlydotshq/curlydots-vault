@@ -1,0 +1,98 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ai-worker
+  namespace: curlydots-ai-worker
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ai-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ai-worker
+    spec:
+      serviceAccountName: ai-worker
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: [{name: ghcr}]
+      terminationGracePeriodSeconds: 350
+      dnsConfig:
+        options: [{name: ndots, value: "1"}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: ai-worker
+          image: replace-with-your-curlydots-app-image
+          command: [php, artisan, queue:work, redis, --queue=ai-vault, --tries=1, --timeout=330, --no-interaction]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          env:
+            - {name: APP_ENV, value: production}
+            - {name: APP_DEBUG, value: "false"}
+            - {name: VIEW_COMPILED_PATH, value: /tmp/views}
+            - {name: EXTERNAL_SERVICES_MODE, value: live}
+            - {name: SESSION_SECURE_COOKIE, value: "true"}
+            - {name: QUEUE_CONNECTION, value: redis}
+            - {name: REDIS_QUEUE_RETRY_AFTER, value: "360"}
+            - {name: DB_CONNECTION, value: mysql}
+            - {name: DB_URL, value: ""}
+            - {name: DB_SOCKET, value: ""}
+            - {name: DB_HOST, value: replace-with-cluster.db.ondigitalocean.com}
+            - {name: DB_PORT, value: "25060"}
+            - {name: MYSQL_ATTR_SSL_CA, value: /doca/ca-certificate.crt}
+            - {name: REDIS_HOST, value: redis.curlydots.svc.cluster.local}
+            - {name: AI_CREDENTIALS_ENABLED, value: "true"}
+            - {name: AI_CREDENTIALS_REQUIRE_DEPLOYMENT_GUARANTEES, value: "true"}
+            - {name: AI_CREDENTIALS_PROCESS_ROLE, value: worker}
+            - {name: AI_CREDENTIALS_WORKER_QUEUE, value: ai-vault}
+            - {name: AI_CREDENTIALS_VAULT_ENABLED, value: "true"}
+            - {name: AI_CREDENTIALS_VAULT_URL, value: "https://vault.curlydots-vault.svc.cluster.local:8443"}
+            - {name: AI_CREDENTIALS_VAULT_CA, value: /run/client/ca.pem}
+            - {name: AI_CREDENTIALS_VAULT_CERT, value: /run/client/client.pem}
+            - {name: AI_CREDENTIALS_VAULT_KEY, value: /run/client/client.key}
+            - name: AI_CREDENTIALS_VAULT_PUBLIC_KEY
+              valueFrom:
+                configMapKeyRef: {name: ai-credentials, key: AI_CREDENTIALS_VAULT_PUBLIC_KEY}
+            - name: AI_CREDENTIALS_ATTESTATIONS
+              valueFrom:
+                configMapKeyRef: {name: ai-credentials, key: AI_CREDENTIALS_ATTESTATIONS}
+          volumeMounts:
+            - {name: client, mountPath: /run/client, readOnly: true}
+            - {name: laravel, mountPath: /app/.env, subPath: .env, readOnly: true}
+            - {name: mysql-ca, mountPath: /doca, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: storage, mountPath: /app/storage}
+      volumes:
+        - name: client
+          secret:
+            secretName: vault-client
+            defaultMode: 288
+            items:
+              - {key: ca.pem, path: ca.pem}
+              - {key: client.pem, path: client.pem}
+              - {key: client.key, path: client.key}
+        - name: laravel
+          secret:
+            secretName: worker-runtime
+            defaultMode: 288
+            items: [{key: .env, path: .env}]
+        - name: mysql-ca
+          configMap:
+            name: digitalocean-mysql-ca
+            optional: false
+            items: [{key: ca-certificate.crt, path: ca-certificate.crt}]
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 64Mi}
+        - name: storage
+          emptyDir: {medium: Memory, sizeLimit: 128Mi}
